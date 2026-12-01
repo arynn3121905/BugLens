@@ -152,11 +152,11 @@
       <!-- LOGIN -->
       <section class="view" id="view-login" hidden>
         <h1 class="page-title">Log in with your email</h1>
-        <p class="lead">
+        <p class="lead" id="loginLead">
           We’ll email you a secure sign-in link. Open it in this browser to
           finish signing in.
         </p>
-        <p class="hint demo">
+        <p class="hint demo" id="loginHint">
           Use your authorized work email. The review-team view is limited to
           configured reviewer addresses.
         </p>
@@ -173,15 +173,31 @@
             />
             <small class="err" aria-live="polite"></small>
           </label>
-          <button class="btn primary" type="submit">Email me a sign-in link</button>
+          <button class="btn primary" type="submit" id="emailSubmitBtn">
+            Email me a sign-in link
+          </button>
         </form>
 
-        <div id="codeForm" class="mini" hidden>
+        <form id="codeForm" class="mini" novalidate hidden>
           <p class="hint" id="codeHint"></p>
+          <div id="demoCodeFields" hidden>
+            <label
+              >6-digit code
+              <input
+                name="code"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                required
+              />
+              <small class="err" aria-live="polite"></small>
+            </label>
+            <button class="btn primary" type="submit">Log in</button>
+          </div>
           <button class="btn" type="button" id="backEmail">
             Use a different email
           </button>
-        </div>
+        </form>
       </section>
 
       <!-- REPORT -->

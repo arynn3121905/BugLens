@@ -12,7 +12,9 @@ const STATUSES = [
 ];
 const DONE = ["Resolved", "Rejected"];
 const ALLOWED_DOMAIN = ""; // e.g. "company.com" to accept only work emails
-const KEY = "buglens:reports:v4";
+const KEY = "buglens:reports:v4",
+  SESS = "buglens:user",
+  DEMO_ADMIN = "admin@company.internal";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) =>
@@ -190,6 +192,7 @@ const SEED = [
   ),
 ];
 let reports = [];
+let backendReachable = false;
 // Live Server commonly hosts the page on :5500 while Express listens on :5001.
 // Point API calls at Express in that setup; when Express serves the page, stay
 // same-origin so no CORS request is needed.
@@ -205,21 +208,41 @@ async function apiFetch(path, options = {}) {
   if (idToken) headers.set("Authorization", `Bearer ${idToken}`);
   return fetch(apiUrl(path), { ...options, headers });
 }
-// Ask our backend server for the list of reports
+// Ask our backend server for the list of reports, falling back to localStorage in static demo mode
 async function loadReportsFromBackend() {
+  if (!firebaseConfigured) {
+    reports = load();
+    renderStats();
+    renderDash();
+    renderBoard();
+    const shouldProbeBackend =
+      Boolean(window.BUGLENS_FIREBASE_CONFIG?.apiBaseUrl) ||
+      ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    if (!shouldProbeBackend) return;
+  }
   try {
     const response = await apiFetch("/api/reports");
-    if (response.ok) {
-      reports = await response.json();
-      renderStats();
-      renderDash();
-    } else {
+    const contentType = response.headers.get("content-type") || "";
+    if (response.ok && contentType.includes("application/json")) {
+      const data = await response.json();
+      if (Array.isArray(data)) {
+        backendReachable = true;
+        reports = data;
+        renderStats();
+        renderDash();
+        renderBoard();
+        return;
+      }
+    }
+    if (firebaseConfigured) {
       const data = await response.json().catch(() => ({}));
       if (response.status !== 401) toast(data.error || "Could not load reports.");
     }
   } catch (err) {
-    console.error("Could not connect to BugLens API:", err);
-    toast("Could not reach the BugLens API. Check the backend URL and that it is running.");
+    if (firebaseConfigured) {
+      console.error("Could not connect to BugLens API:", err);
+      toast("Could not reach the BugLens API. Check the backend URL and that it is running.");
+    }
   }
 }
 
@@ -240,7 +263,7 @@ function save() {
 const sevOf = (r) => r.finalSeverity || "Not rated"; // reporters no longer pick a severity; the review team sets it
 const pointsOf = (r) => (r.status === "Resolved" ? POINTS[sevOf(r)] || 0 : 0);
 
-/* ---------- Firebase email-link authentication ---------- */
+/* ---------- Firebase email-link authentication (with browser demo fallback) ---------- */
 const FIREBASE_VERSION = "13.3.0";
 const EMAIL_LINK_KEY = "buglens:firebase-email";
 let user = "",
@@ -254,6 +277,26 @@ const firebaseConfigured = ["apiKey", "authDomain", "projectId", "appId"].every(
     firebaseConfig[key].length > 0 &&
     !firebaseConfig[key].startsWith("REPLACE_"),
 );
+if (!firebaseConfigured) {
+  try {
+    user = sessionStorage.getItem(SESS) || "";
+  } catch (e) {}
+  reviewerMode = user === DEMO_ADMIN;
+  const loginLead = $("#loginLead"),
+    loginHint = $("#loginHint"),
+    emailSubmitBtn = $("#emailSubmitBtn"),
+    demoCodeFields = $("#demoCodeFields");
+  if (loginLead) {
+    loginLead.textContent =
+      "Demo mode: a 6-digit code is generated in this browser; no email is sent. No password needed. New here? A demo account is created on first login.";
+  }
+  if (loginHint) {
+    loginHint.innerHTML =
+      "Use <strong>admin@company.internal</strong> to see the review-team side. Any other email is a reporter.";
+  }
+  if (emailSubmitBtn) emailSubmitBtn.textContent = "Send code";
+  if (demoCodeFields) demoCodeFields.hidden = false;
+}
 const firebaseReady = (async () => {
   if (!firebaseConfigured) return null;
   try {
@@ -440,6 +483,27 @@ form.addEventListener("submit", async (e) => {
     file: (d.get("file") && d.get("file").name) || "",
   };
 
+  if (!firebaseConfigured && !backendReachable) {
+    const id = "BL-" + (1000 + Math.floor(Math.random() * 9000));
+    const now = today();
+    const savedReport = {
+      id,
+      ...newReportData,
+      severity: null,
+      finalSeverity: null,
+      status: "Submitted",
+      date: now,
+      history: [{ s: "Submitted", d: now }],
+      comments: [],
+    };
+    reports.unshift(savedReport);
+    save();
+    form.reset();
+    toast(`Report ${savedReport.id} submitted (saved in this browser).`);
+    location.hash = "#dashboard";
+    return;
+  }
+
   try {
     const response = await apiFetch("/api/reports", {
       method: "POST",
@@ -454,7 +518,8 @@ form.addEventListener("submit", async (e) => {
       toast(`Report ${savedReport.id} submitted successfully to the server!`);
       location.hash = "#dashboard";
     } else {
-      toast("Failed to submit report to server.");
+      const data = await response.json().catch(() => ({}));
+      toast(data.error || "Failed to submit report to server.");
     }
   } catch (err) {
     console.error(err);
@@ -528,472 +593,6 @@ function renderDash() {
   renderTable();
 }
 
-function renderReportDetail(r, container) {
-  if (!container) return;
-
-  if (!r) {
-    
-function renderReportDetail(r, container) {
-  if (!container) return;
-
-  // Close or hide the detail panel
-  if (!r) {
-    container.hidden = true;
-    container.style.display = "none";
-    return;
-  }
-
-  // Safe text helper to prevent HTML injection
-  function escapeHTML(value) {
-    return String(value ?? "").replace(/[&<>"']/g, (char) => {
-      const map = {
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      };
-      return map[char];
-    });
-  }
-
-  const currentSev = r.finalSeverity || r.severity || "Medium";
-  const currentStatus = r.status || "Submitted";
-
-  // Show the panel
-  container.hidden = false;
-  container.style.display = "block";
-
-  // Render report details
-  container.innerHTML = `
-    <div style="padding:20px; color:#f1f5f9; background:#0b1220;
-      border:1px solid #334155; border-radius:16px;">
-
-      <div style="display:flex; justify-content:space-between;
-        align-items:flex-start; gap:12px; flex-wrap:wrap;">
-
-        <div>
-          <p style="color:#94a3b8; font-size:12px; margin:0 0 8px;">
-            REPORT DETAILS
-          </p>
-
-          <h2 style="font-size:22px; margin:0; color:#f8fafc;">
-            ${escapeHTML(r.id)}
-          </h2>
-
-          <h3 style="font-size:18px; margin:8px 0; color:#e2e8f0;">
-            ${escapeHTML(r.title || "Untitled Report")}
-          </h3>
-        </div>
-
-        <button type="button" id="closeDetailBtn"
-          style="padding:8px 16px; border-radius:8px;
-          border:1px solid #334155; background:#0f172a;
-          color:#cbd5e1; font-weight:500; cursor:pointer;">
-          Close
-        </button>
-      </div>
-
-      <div style="margin-top:16px; display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-        gap:12px;">
-
-        <div style="padding:12px; background:#111827;
-          border-radius:10px;">
-          <small style="color:#94a3b8;">System</small>
-          <p style="margin:6px 0 0;">
-            ${escapeHTML(r.system || r.area || "Not specified")}
-          </p>
-        </div>
-
-        <div style="padding:12px; background:#111827;
-          border-radius:10px;">
-          <small style="color:#94a3b8;">Category</small>
-          <p style="margin:6px 0 0;">
-            ${escapeHTML(r.type || r.category || "Not specified")}
-          </p>
-        </div>
-
-        <div style="padding:12px; background:#111827;
-          border-radius:10px;">
-          <small style="color:#94a3b8;">Reporter</small>
-          <p style="margin:6px 0 0;">
-            ${escapeHTML(r.reporter || "Anonymous")}
-          </p>
-        </div>
-
-        <div style="padding:12px; background:#111827;
-          border-radius:10px;">
-          <small style="color:#94a3b8;">Date</small>
-          <p style="margin:6px 0 0;">
-            ${escapeHTML(r.date || r.createdAt || "Not specified")}
-          </p>
-        </div>
-      </div>
-
-      <div style="margin-top:18px;">
-        <h4 style="color:#94a3b8; margin-bottom:8px;">Description</h4>
-        <div style="white-space:pre-wrap; line-height:1.6;">
-          ${escapeHTML(r.description || "No description provided.")}
-        </div>
-      </div>
-
-      <div style="margin-top:18px;">
-        <h4 style="color:#94a3b8; margin-bottom:8px;">Steps to reproduce</h4>
-        <div style="white-space:pre-wrap; line-height:1.6;">
-          ${escapeHTML(r.steps || "No reproduction steps provided.")}
-        </div>
-      </div>
-
-      <div style="margin-top:18px;">
-        <h4 style="color:#94a3b8; margin-bottom:8px;">Impact</h4>
-        <div style="white-space:pre-wrap; line-height:1.6;">
-          ${escapeHTML(r.impact || "No impact details provided.")}
-        </div>
-      </div>
-
-      <div style="display:flex; flex-wrap:wrap; gap:10px;
-        align-items:center; margin-top:20px; padding-top:14px;
-        border-top:1px solid rgba(148,163,184,0.16);">
-
-        <label style="font-size:13px; color:#94a3b8;">
-          Severity:
-          <select id="detailSeveritySelect"
-            style="margin-left:6px; padding:6px 10px;
-            border-radius:8px; border:1px solid #334155;
-            background:#0f172a; color:#f1f5f9;">
-
-            <option value="Critical" ${currentSev === "Critical" ? "selected" : ""}>
-              Critical (500 pts)
-            </option>
-
-            <option value="High" ${currentSev === "High" ? "selected" : ""}>
-              High (300 pts)
-            </option>
-
-            <option value="Medium" ${currentSev === "Medium" ? "selected" : ""}>
-              Medium (150 pts)
-            </option>
-
-            <option value="Low" ${currentSev === "Low" ? "selected" : ""}>
-              Low (50 pts)
-            </option>
-          </select>
-        </label>
-
-        <label style="font-size:13px; color:#94a3b8;">
-          Status:
-          <select id="detailStatusSelect"
-            style="margin-left:6px; padding:6px 10px;
-            border-radius:8px; border:1px solid #334155;
-            background:#0f172a; color:#f1f5f9;">
-
-            ${[
-              "Submitted",
-              "New",
-              "In Review",
-              "Accepted",
-              "Needs info",
-              "Duplicate",
-              "Not applicable",
-              "Fix in progress",
-              "Fixed",
-              "Resolved",
-              "Closed"
-            ].map(status => `
-              <option value="${escapeHTML(status)}"
-                ${currentStatus === status ? "selected" : ""}>
-                ${escapeHTML(status)}
-              </option>
-            `).join("")}
-          </select>
-        </label>
-
-        <button type="button" id="saveReportUpdateBtn"
-          style="padding:7px 14px; border-radius:8px;
-          border:1px solid #2dd4bf; background:#134e4a;
-          color:#f0fdfa; font-weight:600; cursor:pointer;">
-          Save & Update Board
-        </button>
-      </div>
-
-      <p id="detailSaveMessage"
-        style="font-size:13px; margin-top:12px; color:#94a3b8;">
-      </p>
-    </div>
-  `;
-
-  // CLOSE BUTTON
-  const closeBtn = container.querySelector("#closeDetailBtn");
-
-  closeBtn.onclick = function (event) {
-    event.preventDefault();
-    event.stopPropagation();
-
-    container.hidden = true;
-    container.style.display = "none";
-  };
-
-  // SAVE BUTTON
-  const saveBtn = container.querySelector("#saveReportUpdateBtn");
-  const message = container.querySelector("#detailSaveMessage");
-
-  saveBtn.onclick = async function () {
-    const severity = container.querySelector("#detailSeveritySelect").value;
-    const status = container.querySelector("#detailStatusSelect").value;
-
-    saveBtn.disabled = true;
-    saveBtn.textContent = "Saving...";
-    message.textContent = "";
-
-    try {
-      const response = await apiFetch(
-        `/api/reports/${encodeURIComponent(r.id)}`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            severity: severity,
-            status: status
-          })
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to update report.");
-      }
-
-      r.severity = severity;
-      r.finalSeverity = severity;
-      r.status = status;
-
-      message.textContent = "Report successfully updated!";
-      message.style.color = "#2dd4bf";
-
-      // Refresh the report board if your project has a render function
-      if (typeof loadReports === "function") {
-        await loadReports();
-      } else if (typeof fetchReports === "function") {
-        await fetchReports();
-      } else if (typeof renderReports === "function") {
-        renderReports();
-      }
-
-    } catch (error) {
-      console.error("Report update error:", error);
-
-      message.textContent = error.message || "Could not save report.";
-      message.style.color = "#f87171";
-
-    } finally {
-      saveBtn.disabled = false;
-      saveBtn.textContent = "Save & Update Board";
-    }
-  };
-}
-
-  }
-
-  container.hidden = false;
-  const statusText = r.status || "Submitted";
-  const severityText = r.severity || "Not rated";
-  const reporterText =
-    r.email || r.reportedBy || r.reporter || r.userEmail || "—";
-
-  // Check common property names used when saving reports
-  const areaText =
-    r.area ||
-    r.affectedArea ||
-    r.affected_area ||
-    r.surface ||
-    r.part ||
-    r.section ||
-    r.target ||
-    r.component ||
-    r.module ||
-    r.asset ||
-    r.system ||
-    r.scope ||
-    r.page ||
-    r.url ||
-    r.route ||
-    r.endpoint ||
-    r.location ||
-    "—";
-
-  const categoryText =
-    r.category ||
-    r.bugCategory ||
-    r.bug_category ||
-    r.type ||
-    r.vulnerabilityType ||
-    "—";
-
-  const dateText = r.date
-    ? new Date(r.date).toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
-    : "—";
-
-  const evidenceName =
-    r.evidenceName ||
-    r.fileName ||
-    r.file ||
-    (typeof r.evidence === "string" ? r.evidence : "") ||
-    (r.evidence && typeof r.evidence === "object" ? r.evidence.name : "") ||
-    "";
-
-  const evidenceSrc =
-    r.evidenceDataUrl ||
-    r.evidenceUrl ||
-    r.screenshotUrl ||
-    (typeof r.evidence === "string" &&
-    (r.evidence.startsWith("data:") ||
-      r.evidence.startsWith("http") ||
-      r.evidence.startsWith("/"))
-      ? r.evidence
-      : "");
-
-  const isImageEvidence =
-    Boolean(evidenceSrc) &&
-    (String(evidenceSrc).startsWith("data:image/") ||
-      /\.(png|jpe?g|gif|webp)(\?|$)/i.test(evidenceSrc) ||
-      /\.(png|jpe?g|gif|webp)$/i.test(evidenceName));
-
-  const evidenceHtml = isImageEvidence
-    ? `
-      <div style="display:inline-block; vertical-align:top;">
-        <div>${evidenceName || "Uploaded screenshot"}</div>
-        <img
-          src="${evidenceSrc}"
-          alt="${evidenceName || "Evidence screenshot"}"
-          style="display:block; max-width:280px; max-height:190px; margin-top:8px; border-radius:8px; border:1px solid #334155; object-fit:contain; background:#0f172a;"
-        />
-      </div>
-    `
-    : evidenceSrc
-      ? `<a href="${evidenceSrc}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">${evidenceName || evidenceSrc}</a>`
-      : evidenceName || "None";
-
-  function readEvidenceFile(file) {
-    return new Promise((resolve) => {
-      if (!file) {
-        resolve({ evidenceName: "", evidenceDataUrl: "" });
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        resolve({
-          evidenceName: file.name,
-          evidenceDataUrl:
-            typeof reader.result === "string" ? reader.result : "",
-        });
-      };
-      reader.onerror = () => {
-        resolve({ evidenceName: file.name, evidenceDataUrl: "" });
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
-  const messagesText =
-    Array.isArray(r.messages) && r.messages.length
-      ? r.messages.join(", ")
-      : "No messages yet.";
-
-  container.innerHTML = `
-    <h3 style="margin:0 0 14px; font-size:20px; color:#f1f5f9;">${r.id}: ${r.title || "Untitled"}</h3>
-    <div style="display:grid; gap:8px; font-size:14px; color:#cbd5e1;">
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Affected area</strong> ${areaText}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Category</strong> ${categoryText}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Severity</strong> <span style="display:inline-block; padding:2px 10px; border-radius:999px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; font-size:12px;">${severityText}</span></div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Reported by</strong> ${reporterText} on ${dateText}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Description</strong> ${r.description || "—"}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Steps</strong> ${r.steps || "—"}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Impact</strong> ${r.impact || "—"}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Evidence</strong> ${evidenceHtml}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Progress</strong> <span style="color:#2dd4bf;">●</span> <strong>${statusText}</strong> ${dateText !== "—" ? dateText : ""}</div>
-      <div><strong style="color:#94a3b8; display:inline-block; min-width:120px;">Messages</strong> ${messagesText}</div>
-    </div>
-    <div style="display:flex; gap:10px; margin-top:18px;">
-      <button type="button" id="emailReportBtn" style="padding:8px 16px; border-radius:8px; border:1px solid #334155; background:#16222a; color:#f8fafc; font-weight:600; cursor:pointer;">Email this report</button>
-      <button type="button" id="closeDetailBtn" style="padding:8px 16px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#cbd5e1; font-weight:500; cursor:pointer;">Close</button>
-    </div>
-  
-
-  `;
-
-  container.querySelector("#emailReportBtn")?.addEventListener("click", () => {
-    const subject = encodeURIComponent(`${r.id}: ${r.title || "Bug Report"}`);
-    const body = encodeURIComponent(
-      `Report ID: ${r.id}\nTitle: ${r.title || ""}\nAffected area: ${areaText}\nCategory: ${categoryText}\nStatus: ${statusText}\nDescription: ${r.description || ""}`,
-    );
-    window.open(
-      `https://mail.google.com/mail/?view=cm&fs=1&su=${subject}&body=${body}`,
-      "_blank",
-    );
-  });
-
-  container.addEventListener("click", (e) => {
-    const btn = e.target.closest(
-      "#closeDetailBtn, [data-close-detail], button",
-    );
-    if (!btn) return;
-    if (
-      btn.textContent.trim().toLowerCase() === "close" ||
-      btn.matches("#closeDetailBtn, [data-close-detail]")
-    ) {
-      e.preventDefault();
-      renderReportDetail(null, container);
-    }
-  });
-
-  // Inside renderReportDetail(r, container) AFTER setting container.innerHTML for report r:
-  const sevSelect = container.querySelector("#detailSeveritySelect");
-  const statusSelect = container.querySelector("#detailStatusSelect");
-  const saveBtn = container.querySelector("#saveReportUpdateBtn");
-
-  if (sevSelect) sevSelect.value = r.severity || "Not rated";
-  if (statusSelect) statusSelect.value = r.status || "Submitted";
-
-  if (saveBtn) {
-    saveBtn.onclick = async () => {
-      const updatedSeverity = sevSelect.value;
-      const updatedStatus = statusSelect.value;
-
-      const res = await apiFetch(
-        `/api/reports/${encodeURIComponent(r.id)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            severity: updatedSeverity,
-            status: updatedStatus,
-          }),
-        },
-      );
-
-      if (!res.ok) {
-        alert("Could not save changes. Make sure server.js is running.");
-        return;
-      }
-
-      const { report: savedReport } = await res.json();
-
-      // Update the in-memory report object and refresh the UI + leaderboard
-      Object.assign(r, savedReport);
-      renderReportDetail(r, container);
-      if (typeof renderBoard === "function") renderBoard();
-    };
-  }
-}
-
 function renderTable() {
   const q = $("#q").value.trim().toLowerCase(),
     st = $("#fStatus").value,
@@ -1028,25 +627,6 @@ function renderTable() {
     </tr>`,
     )
     .join("");
-  $("#rows")
-    .querySelectorAll("tr[data-id]")
-    .forEach((tr) => {
-      tr.style.cursor = "pointer";
-      tr.addEventListener("click", () => {
-        const clickedReport = list.find(
-          (item) => String(item.id) === tr.dataset.id,
-        );
-        const detailBox =
-          document.querySelector(
-            "#reportDetail, #detailPanel, #detail, [id*='detail']",
-          ) ||
-          $("#rows").closest("section, div")?.parentElement?.lastElementChild;
-        console.log("Clicked:", clickedReport, "Box:", detailBox);
-        if (clickedReport && typeof renderReportDetail === "function") {
-          renderReportDetail(clickedReport, detailBox);
-        }
-      });
-    });
   $("#empty").hidden = list.length > 0;
   $("#empty").textContent = mine().length
     ? "No reports match these search and filter settings. Clear a filter or change the search."
@@ -1115,13 +695,14 @@ function suggest(r) {
 }
 
 function showDetail(id) {
-  const r = reports.find((x) => x.id === id),
-    admin = isAdmin(),
+  const r = reports.find((x) => x.id === id);
+  if (!r) return;
+  const admin = isAdmin(),
     box = $("#detail"),
     sev = sevOf(r);
   box.hidden = false;
   box.innerHTML = `
-    <h2>${r.id}: ${esc(r.title)}</h2>
+    <h2>${esc(r.id)}: ${esc(r.title)}</h2>
     <dl>
       <dt>Affected area</dt><dd>${esc(r.system)}</dd>
       <dt>Category</dt><dd>${esc(r.type)}</dd>
@@ -1131,8 +712,8 @@ function showDetail(id) {
       <dt>Steps</dt><dd>${esc(r.steps)}</dd>
       <dt>Impact</dt><dd>${esc(r.impact)}</dd>
       ${r.file ? `<dt>Evidence</dt><dd>${esc(r.file)}</dd>` : ""}
-      <dt>Progress</dt><dd><ol class="tl">${r.history.map((h) => `<li><b>${h.s}</b> <span>${fmt(h.d)}</span></li>`).join("")}</ol></dd>
-      <dt>Messages</dt><dd>${r.comments.length ? r.comments.map((c) => `<div class="cm"><b>${esc(c.by)}</b> <small>${fmt(c.d)}</small><br>${esc(c.text)}</div>`).join("") : "No messages yet."}</dd>
+      <dt>Progress</dt><dd><ol class="tl">${(r.history || []).map((h) => `<li><b>${esc(h.s)}</b> <span>${fmt(h.d)}</span></li>`).join("")}</ol></dd>
+      <dt>Messages</dt><dd>${(r.comments || []).length ? r.comments.map((c) => `<div class="cm"><b>${esc(c.by)}</b> <small>${fmt(c.d)}</small><br>${esc(c.text)}</div>`).join("") : "No messages yet."}</dd>
       ${r.status === "Resolved" ? `<dt>Reward</dt><dd>${POINTS[sev]} points</dd>` : ""}
     </dl>
     ${
@@ -1142,7 +723,7 @@ function showDetail(id) {
         <label>Status<select id="setStatus">${STATUSES.map((s) => `<option ${s === r.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
         <label>Final severity<select id="setSev"><option value="">Not rated yet</option>${SEVS.map((s) => `<option ${r.finalSeverity === s ? "selected" : ""}>${s}</option>`).join("")}</select></label>
       </div>
-      <label>Message to reporter<textarea id="note" rows="2" placeholder="Demo message, saved in this browser only."></textarea></label>
+      <label>Message to reporter<textarea id="note" rows="2" placeholder="${firebaseConfigured || backendReachable ? "Message saved with this report." : "Demo message, saved in this browser only."}"></textarea></label>
       <div class="row"><button class="btn primary" id="saveUpd" type="button">Save update</button><button class="btn" id="aiBtn" type="button">Suggest triage (demo)</button></div>
       <div class="ai" id="aiOut" hidden></div>
     </div>`
@@ -1151,7 +732,7 @@ function showDetail(id) {
     <a class="btn" href="${mail(r)}">Email this report</a><button class="btn" id="closeDetail" type="button">Close</button>`;
   $("#closeDetail").onclick = () => (box.hidden = true);
   if (admin) {
-    $("#saveUpd").onclick = () => {
+    $("#saveUpd").onclick = async () => {
       const st = $("#setStatus").value,
         sv = $("#setSev").value || null,
         note = $("#note").value.trim();
@@ -1161,6 +742,31 @@ function showDetail(id) {
         return toast(
           "Set a final severity before resolving, so points can be awarded.",
         );
+      if (firebaseConfigured || backendReachable) {
+        try {
+          const payload = { status: st };
+          if (sv) payload.severity = sv;
+          if (note) payload.message = note;
+          const res = await apiFetch(`/api/reports/${encodeURIComponent(r.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            return toast(data.error || "Could not update report.");
+          }
+          if (data.report) Object.assign(r, data.report);
+          renderDash();
+          showDetail(id);
+          renderBoard();
+          toast(`${r.id} updated.`);
+        } catch (err) {
+          console.error(err);
+          toast("Network error while updating report.");
+        }
+        return;
+      }
       if (
         (st !== r.status || sv !== (r.finalSeverity || null)) &&
         !window.confirm(
@@ -1171,9 +777,11 @@ function showDetail(id) {
       const previous = {
         status: r.status,
         finalSeverity: r.finalSeverity,
-        historyLength: r.history.length,
-        commentsLength: r.comments.length,
+        historyLength: (r.history || []).length,
+        commentsLength: (r.comments || []).length,
       };
+      r.history = r.history || [];
+      r.comments = r.comments || [];
       if (st !== r.status) {
         r.status = st;
         r.history.push({ s: st, d: today() });
@@ -1194,7 +802,7 @@ function showDetail(id) {
       }
       renderDash();
       showDetail(id);
-      // TODO backend: PATCH /reports/:id, then email the reporter about the change
+      renderBoard();
       toast(`${r.id} updated in this browser's demo data.`);
     };
     $("#aiBtn").onclick = () => {
@@ -1243,12 +851,26 @@ function renderBoard() {
 }
 
 /* ---------- email login ---------- */
+const DEMO_CODE_TTL_MS = 5 * 60 * 1000;
+const DEMO_MAX_ATTEMPTS = 5;
+let pendingDemoAuth = null;
 const emailForm = $("#emailForm"),
   codeForm = $("#codeForm");
 const setErr = (f, m) => {
-  const l = $("input", f).closest("label");
+  const input = $("input", f);
+  if (!input) return;
+  const l = input.closest("label");
+  if (!l) return;
   l.classList.toggle("bad", !!m);
   $(".err", l).textContent = m;
+};
+const generateDemoCode = () => {
+  if (window.crypto?.getRandomValues) {
+    const buf = new Uint32Array(1);
+    window.crypto.getRandomValues(buf);
+    return String(100000 + (buf[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
 };
 
 emailForm.addEventListener("submit", async (e) => {
@@ -1256,6 +878,27 @@ emailForm.addEventListener("submit", async (e) => {
   const email = emailForm.email.value.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return setErr(emailForm, "Enter a valid email address.");
+  if (ALLOWED_DOMAIN && !email.endsWith(`@${ALLOWED_DOMAIN}`))
+    return setErr(emailForm, `Use an @${ALLOWED_DOMAIN} email address.`);
+  setErr(emailForm, "");
+
+  if (!firebaseConfigured) {
+    const code = generateDemoCode();
+    pendingDemoAuth = {
+      email,
+      code,
+      expiresAt: Date.now() + DEMO_CODE_TTL_MS,
+      attempts: 0,
+    };
+    emailForm.hidden = true;
+    codeForm.hidden = false;
+    $("#demoCodeFields").hidden = false;
+    $("#codeHint").textContent = `Demo code generated: ${code}`;
+    setErr(codeForm, "");
+    codeForm.code.value = "";
+    codeForm.code.focus();
+    return;
+  }
 
   try {
     const sdk = await firebaseReady;
@@ -1278,6 +921,7 @@ emailForm.addEventListener("submit", async (e) => {
     localStorage.setItem(EMAIL_LINK_KEY, email);
     emailForm.hidden = true;
     codeForm.hidden = false;
+    $("#demoCodeFields").hidden = true;
     $("#codeHint").textContent = `A sign-in link was sent to ${email}. Open it in this same browser to finish signing in.`;
   } catch (err) {
     console.error("Firebase email-link request failed:", err);
@@ -1293,19 +937,78 @@ emailForm.addEventListener("submit", async (e) => {
   }
 });
 
-$("#backEmail").addEventListener("click", () => {
+codeForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (firebaseConfigured) return;
+  const code = codeForm.code.value.trim();
+  setErr(codeForm, "");
+
+  if (!pendingDemoAuth) {
+    return setErr(codeForm, "Please enter your email first.");
+  }
+  if (Date.now() > pendingDemoAuth.expiresAt) {
+    pendingDemoAuth = null;
+    return setErr(codeForm, "Code expired. Request a new code.");
+  }
+  if (pendingDemoAuth.attempts >= DEMO_MAX_ATTEMPTS) {
+    pendingDemoAuth = null;
+    return setErr(codeForm, "Too many wrong attempts. Request a new code.");
+  }
+  if (code !== pendingDemoAuth.code) {
+    pendingDemoAuth.attempts++;
+    const left = DEMO_MAX_ATTEMPTS - pendingDemoAuth.attempts;
+    return setErr(
+      codeForm,
+      left > 0
+        ? `Incorrect code. ${left} attempts left.`
+        : "Too many wrong attempts. Request a new code.",
+    );
+  }
+
+  user = pendingDemoAuth.email;
+  reviewerMode = user === DEMO_ADMIN;
+  pendingDemoAuth = null;
+  try {
+    sessionStorage.setItem(SESS, user);
+  } catch (err) {}
+  codeForm.reset();
   codeForm.hidden = true;
   emailForm.hidden = false;
-  $("#emailForm button[type='submit']").textContent = "Email me a sign-in link";
+  emailForm.reset();
+  toast(`Logged in as ${user}${isAdmin() ? " (review team)" : ""}.`);
+  const target = "#" + (isAdmin() ? "dashboard" : next);
+  if (location.hash === target) route();
+  else location.hash = target;
+});
+
+$("#backEmail").addEventListener("click", () => {
+  pendingDemoAuth = null;
+  codeForm.reset();
+  setErr(codeForm, "");
+  codeForm.hidden = true;
+  emailForm.hidden = false;
+  $("#emailSubmitBtn").textContent = firebaseConfigured
+    ? "Email me a sign-in link"
+    : "Send code";
   emailForm.email.focus();
 });
 $("#authLink").addEventListener("click", (e) => {
   if (!user) return;
   e.preventDefault();
-  firebaseReady.then((sdk) => {
-    if (sdk && firebaseAuth) sdk.signOut(firebaseAuth);
-  });
+  if (firebaseConfigured) {
+    firebaseReady.then((sdk) => {
+      if (sdk && firebaseAuth) sdk.signOut(firebaseAuth);
+    });
+  } else {
+    user = "";
+    reviewerMode = false;
+    try {
+      sessionStorage.removeItem(SESS);
+    } catch (err) {}
+    toast("Logged out.");
+  }
   if (location.hash !== "#home") location.hash = "#home";
+  else route();
 });
 
 /* ---------- toast ---------- */
@@ -1318,72 +1021,8 @@ function toast(msg) {
   tt = setTimeout(() => t.classList.remove("show"), 3500);
 }
 
-route();
-
-function renderLeaderboard() {
-  const container = document.querySelector("#leaderboardList"); // Update selector if your container has a different id/class
-  if (!container) return;
-
-  container.innerHTML = "";
-
-  // 1. Filter for resolved reports where the reporter did not hide their email
-  const resolvedReports = reports.filter(
-    (r) => r.status === "resolved" && !r.anon,
-  );
-
-  if (resolvedReports.length === 0) {
-    container.innerHTML = `<p class="empty-msg">No resolved reports yet. Submit one to get on the board.</p>`;
-    return;
-  }
-
-  // 2. Tally up points based on severity
-  const scores = {};
-  resolvedReports.forEach((r) => {
-    let points = 1; // Default points
-    const severity = (r.severity || "").toLowerCase();
-
-    if (severity === "critical") points = 10;
-    else if (severity === "high") points = 5;
-    else if (severity === "medium") points = 3;
-
-    scores[r.reporter] = (scores[r.reporter] || 0) + points;
-  });
-
-  // 3. Sort reporters by highest points
-  const sortedReporters = Object.entries(scores).sort((a, b) => b[1] - a[1]);
-
-  // 4. Build the HTML list
-  sortedReporters.forEach(([email, pts], index) => {
-    const row = document.createElement("div");
-    row.className = "leaderboard-row";
-    row.innerHTML = `
-      <span class="rank">#${index + 1}</span>
-      <span class="email">${email}</span>
-      <span class="points">${pts} pts</span>
-    `;
-    container.appendChild(row);
-  });
+if (!firebaseConfigured) {
+  reports = load();
+  loadReportsFromBackend();
 }
-
-document.querySelector("#sendCodeBtn")?.addEventListener("click", async (e) => {
-  e.preventDefault();
-  const emailVal = document.querySelector("#emailInput")?.value || "";
-  try {
-    await requestVerificationCode(emailVal);
-    alert("Code sent! Check your server terminal.");
-  } catch (err) {
-    alert(err.message);
-  }
-});
-
-document.querySelector("#verifyBtn")?.addEventListener("click", async (e) => {
-  e.preventDefault();
-  const codeVal = document.querySelector("#codeInput")?.value || "";
-  try {
-    const user = await verifyLoginCode(codeVal);
-    console.log("Logged in as:", user);
-    // Call your existing function that hides login and shows the dashboard
-  } catch (err) {
-    alert(err.message);
-  }
-});
+route();
