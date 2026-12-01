@@ -153,13 +153,12 @@
       <section class="view" id="view-login" hidden>
         <h1 class="page-title">Log in with your email</h1>
         <p class="lead">
-          Demo mode: a 6-digit code is generated in this browser; no email is
-          sent. No password needed. New here? A demo account is created on first
-          login.
+          We’ll email you a secure sign-in link. Open it in this browser to
+          finish signing in.
         </p>
         <p class="hint demo">
-          Use <strong>admin@company.internal</strong> to see the review-team
-          side. Any other email is a reporter.
+          Use your authorized work email. The review-team view is limited to
+          configured reviewer addresses.
         </p>
 
         <form id="emailForm" class="mini" novalidate>
@@ -174,27 +173,15 @@
             />
             <small class="err" aria-live="polite"></small>
           </label>
-          <button class="btn primary" type="submit">Send code</button>
+          <button class="btn primary" type="submit">Email me a sign-in link</button>
         </form>
 
-        <form id="codeForm" class="mini" novalidate hidden>
+        <div id="codeForm" class="mini" hidden>
           <p class="hint" id="codeHint"></p>
-          <label
-            >6-digit code
-            <input
-              name="code"
-              inputmode="numeric"
-              maxlength="6"
-              autocomplete="one-time-code"
-              required
-            />
-            <small class="err" aria-live="polite"></small>
-          </label>
-          <button class="btn primary" type="submit">Log in</button>
           <button class="btn" type="button" id="backEmail">
             Use a different email
           </button>
-        </form>
+        </div>
       </section>
 
       <!-- REPORT -->
@@ -475,6 +462,7 @@
       security@company.internal
     </footer>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="firebase-config.js"></script>
     <script src="BugLens.js"></script>
   </body>
 </html>

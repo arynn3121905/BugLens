@@ -1,5 +1,55 @@
 [
   {
+    "id": "BL-4087",
+    "title": "SQL injection",
+    "system": "Payments API",
+    "type": "Cross-site scripting (XSS)",
+    "reporter": "aryannpstju26@medhaviskillsuniversity.edu.in",
+    "anon": true,
+    "description": "nejcnehunenho hiojnijnewniuhw",
+    "steps": "nniuvhuinniu knuh kbhuinjhiuhiu",
+    "impact": "rebkvbuierh rhiun",
+    "file": "",
+    "evidenceName": "",
+    "evidenceDataUrl": "",
+    "severity": null,
+    "finalSeverity": null,
+    "status": "Submitted",
+    "date": "2026-11-29T20:15:01.873Z",
+    "history": [
+      {
+        "s": "Submitted",
+        "d": "2026-11-29T20:15:01.873Z"
+      }
+    ],
+    "comments": []
+  },
+  {
+    "id": "BL-3996",
+    "title": "SQL injectio",
+    "system": "Mobile app",
+    "type": "SQL injection",
+    "reporter": "aryan@gamil.com",
+    "anon": true,
+    "description": "The application may be vulnerable to SQL Injection in the invoice retrieval endpoint. The issue occurs when user input is not properly validated or sanitized before being processed by the database. This could potentially allow a malicious user to manipulate database queries and access invoice records that should not be available to them.\n\nThe vulnerability appears to be associated with the invoice retrieval functionality and may impact the confidentiality of customer data. Proper input validation and parameterized SQL queries should be implemented to prevent unauthorized database access.",
+    "steps": "1. Log in to the application using a normal user account.\n2. Navigate to the invoice retrieval section.\n3. Observe how the application processes invoice requests.\n4. In this simulated demonstration, submit a specially crafted test input.\n5. Observe whether the application returns unexpected invoice records.\n6. Capture the result for further investigation and verification by the security team.",
+    "impact": "If exploited successfully, this vulnerability could allow an attacker to access invoice records belonging to other users without proper authorization. This may expose sensitive customer information, financial details, or transaction data. Depending on the data exposed and the application's security controls, it could lead to privacy violations, unauthorized data disclosure, and loss of user trust. The issue should be investigated and fixed by implementing secure parameterized queries and proper access-control checks.",
+    "file": "",
+    "evidenceName": "",
+    "evidenceDataUrl": "",
+    "severity": null,
+    "finalSeverity": null,
+    "status": "Submitted",
+    "date": "2026-11-26T18:06:22.366Z",
+    "history": [
+      {
+        "s": "Submitted",
+        "d": "2026-11-26T18:06:22.366Z"
+      }
+    ],
+    "comments": []
+  },
+  {
     "id": "BL-2603",
     "title": "aerstdfygbvdvazfersdtfyk",
     "system": "Admin dashboard",

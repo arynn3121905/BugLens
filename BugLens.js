@@ -11,10 +11,8 @@ const STATUSES = [
   "Rejected",
 ];
 const DONE = ["Resolved", "Rejected"];
-const ADMINS = ["admin@company.internal"]; // TODO backend: the server decides who is an admin
 const ALLOWED_DOMAIN = ""; // e.g. "company.com" to accept only work emails
-const KEY = "buglens:reports:v4",
-  SESS = "buglens:user";
+const KEY = "buglens:reports:v4";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) =>
@@ -192,24 +190,38 @@ const SEED = [
   ),
 ];
 let reports = [];
-const API_URL = "";
+// Live Server commonly hosts the page on :5500 while Express listens on :5001.
+// Point API calls at Express in that setup; when Express serves the page, stay
+// same-origin so no CORS request is needed.
+const API_URL =
+  window.BUGLENS_FIREBASE_CONFIG?.apiBaseUrl ||
+  (window.location.port === "5500"
+    ? `${window.location.protocol}//${window.location.hostname}:5001`
+    : "");
+const apiUrl = (path) => `${API_URL}${path}`;
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const idToken = await firebaseAuth?.currentUser?.getIdToken();
+  if (idToken) headers.set("Authorization", `Bearer ${idToken}`);
+  return fetch(apiUrl(path), { ...options, headers });
+}
 // Ask our backend server for the list of reports
 async function loadReportsFromBackend() {
   try {
-    const response = await fetch("/api/reports");
+    const response = await apiFetch("/api/reports");
     if (response.ok) {
       reports = await response.json();
       renderStats();
       renderDash();
+    } else {
+      const data = await response.json().catch(() => ({}));
+      if (response.status !== 401) toast(data.error || "Could not load reports.");
     }
   } catch (err) {
-    console.error("Could not connect to backend server:", err);
-    toast("Backend server is offline.");
+    console.error("Could not connect to BugLens API:", err);
+    toast("Could not reach the BugLens API. Check the backend URL and that it is running.");
   }
 }
-
-// Run this function immediately when the page opens
-loadReportsFromBackend();
 
 function load() {
   try {
@@ -228,13 +240,77 @@ function save() {
 const sevOf = (r) => r.finalSeverity || "Not rated"; // reporters no longer pick a severity; the review team sets it
 const pointsOf = (r) => (r.status === "Resolved" ? POINTS[sevOf(r)] || 0 : 0);
 
-/* ---------- session ---------- */
+/* ---------- Firebase email-link authentication ---------- */
+const FIREBASE_VERSION = "13.3.0";
+const EMAIL_LINK_KEY = "buglens:firebase-email";
 let user = "",
-  next = "dashboard";
-try {
-  user = sessionStorage.getItem(SESS) || "";
-} catch (e) {}
-const isAdmin = () => ADMINS.includes(user);
+  next = "dashboard",
+  reviewerMode = false,
+  firebaseAuth = null;
+const firebaseConfig = window.BUGLENS_FIREBASE_CONFIG || {};
+const firebaseConfigured = ["apiKey", "authDomain", "projectId", "appId"].every(
+  (key) =>
+    typeof firebaseConfig[key] === "string" &&
+    firebaseConfig[key].length > 0 &&
+    !firebaseConfig[key].startsWith("REPLACE_"),
+);
+const firebaseReady = (async () => {
+  if (!firebaseConfigured) return null;
+  try {
+    const [appModule, authModule] = await Promise.all([
+      import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app.js`),
+      import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`),
+    ]);
+    const app = appModule.initializeApp(firebaseConfig);
+    firebaseAuth = authModule.getAuth(app);
+    await authModule.setPersistence(
+      firebaseAuth,
+      authModule.browserLocalPersistence,
+    );
+    authModule.onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
+      user = firebaseUser?.email?.toLowerCase() || "";
+      reviewerMode = false;
+      route();
+      if (!firebaseUser) return;
+      try {
+        const response = await apiFetch("/api/session");
+        if (!response.ok) throw new Error((await response.json()).error || "Could not load account role.");
+        const session = await response.json();
+        reviewerMode = Boolean(session.isReviewer);
+        await loadReportsFromBackend();
+        route();
+      } catch (error) {
+        console.error("Could not load BugLens account:", error);
+        toast(error.message || "Could not connect to the BugLens backend.");
+      }
+    });
+
+    if (authModule.isSignInWithEmailLink(firebaseAuth, location.href)) {
+      const email = localStorage.getItem(EMAIL_LINK_KEY);
+      if (email) {
+        await authModule.signInWithEmailLink(firebaseAuth, email, location.href);
+        localStorage.removeItem(EMAIL_LINK_KEY);
+        history.replaceState(null, "", `${location.pathname}#dashboard`);
+        route();
+      } else {
+        emailForm.hidden = false;
+        codeForm.hidden = false;
+        $("#codeHint").textContent = "This link was opened in a different browser or device. Enter the same email address below to finish signing in.";
+        $("#emailForm button[type='submit']").textContent = "Continue sign-in";
+      }
+    }
+    return authModule;
+  } catch (error) {
+    console.error("Firebase authentication setup failed:", error);
+    const message =
+      error?.code === "auth/unauthorized-continue-uri"
+        ? "Add this site’s domain to Firebase Authentication → Settings → Authorized domains."
+        : error?.message || "Could not initialize Firebase Authentication.";
+    setTimeout(() => setErr(emailForm, message), 0);
+    return null;
+  }
+})();
+const isAdmin = () => reviewerMode;
 const mail = (r) =>
   "mailto:security@company.internal?subject=" +
   encodeURIComponent(`[BugLens ${r.id}] ${r.title}`) +
@@ -365,7 +441,7 @@ form.addEventListener("submit", async (e) => {
   };
 
   try {
-    const response = await fetch("/api/reports", {
+    const response = await apiFetch("/api/reports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(newReportData),
@@ -671,7 +747,7 @@ function renderReportDetail(r, container) {
     message.textContent = "";
 
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/reports/${encodeURIComponent(r.id)}`,
         {
           method: "PATCH",
@@ -891,7 +967,7 @@ function renderReportDetail(r, container) {
       const updatedSeverity = sevSelect.value;
       const updatedStatus = statusSelect.value;
 
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/reports/${encodeURIComponent(r.id)}`,
         {
           method: "PATCH",
@@ -1167,7 +1243,6 @@ function renderBoard() {
 }
 
 /* ---------- email login ---------- */
-let pending = null;
 const emailForm = $("#emailForm"),
   codeForm = $("#codeForm");
 const setErr = (f, m) => {
@@ -1182,85 +1257,55 @@ emailForm.addEventListener("submit", async (e) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return setErr(emailForm, "Enter a valid email address.");
 
-  setErr(emailForm, "");
-
   try {
-    const res = await fetch("/api/auth/send-code", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    const data = await res.json();
-
-    if (res.ok && data.success) {
-      pending = { email };
-      emailForm.hidden = true;
-      codeForm.hidden = false;
-      $("#codeHint").textContent = data.code
-        ? `Demo code generated: ${data.code}`
-        : "Enter the 6-digit code sent to your email.";
-      codeForm.code.focus();
-    } else {
-      setErr(emailForm, data.error || "Could not send verification code.");
+    const sdk = await firebaseReady;
+    if (!sdk || !firebaseAuth)
+      throw new Error(
+        "Firebase is not configured yet. Add your Firebase web app settings to firebase-config.js.",
+      );
+    if (sdk.isSignInWithEmailLink(firebaseAuth, location.href)) {
+      await sdk.signInWithEmailLink(firebaseAuth, email, location.href);
+      localStorage.removeItem(EMAIL_LINK_KEY);
+      history.replaceState(null, "", `${location.pathname}#dashboard`);
+      route();
+      return;
     }
-  } catch (err) {
-    setErr(emailForm, "Could not connect to auth server.");
-  }
-});
-
-codeForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const code = codeForm.code.value.trim();
-  setErr(codeForm, "");
-
-  if (!pending || !pending.email) {
-    return setErr(codeForm, "Please enter your email first.");
-  }
-
-  try {
-    const res = await fetch("/api/auth/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: pending.email, code }),
+    const continueUrl = `${location.origin}${location.pathname}#login`;
+    await sdk.sendSignInLinkToEmail(firebaseAuth, email, {
+      url: continueUrl,
+      handleCodeInApp: true,
     });
-    const data = await res.json();
-
-    if (res.ok && data.success) {
-      user = data.user.email;
-      pending = null;
-      try {
-        sessionStorage.setItem(SESS, user);
-      } catch (err) {}
-      codeForm.reset();
-      codeForm.hidden = true;
-      emailForm.hidden = false;
-      emailForm.reset();
-      toast(`Logged in as ${user}${isAdmin() ? " (review team)" : ""}.`);
-      location.hash = "#" + (isAdmin() ? "dashboard" : next);
-    } else {
-      setErr(codeForm, data.error || "Invalid verification code.");
-    }
+    localStorage.setItem(EMAIL_LINK_KEY, email);
+    emailForm.hidden = true;
+    codeForm.hidden = false;
+    $("#codeHint").textContent = `A sign-in link was sent to ${email}. Open it in this same browser to finish signing in.`;
   } catch (err) {
-    setErr(codeForm, "Could not connect to auth server.");
+    console.error("Firebase email-link request failed:", err);
+    const message =
+      err?.code === "auth/unauthorized-continue-uri"
+        ? "This site’s domain is not authorized in Firebase Authentication. Add it under Authentication → Settings → Authorized domains."
+        : err?.code === "auth/operation-not-allowed"
+          ? "Enable Email link sign-in in Firebase Authentication → Sign-in method."
+          : err?.code === "auth/invalid-api-key"
+            ? "The Firebase API key is invalid. Check firebase-config.js."
+            : err?.message || "Could not send the sign-in link. Check Firebase setup and try again.";
+    setErr(emailForm, message);
   }
 });
 
 $("#backEmail").addEventListener("click", () => {
-  pending = null;
   codeForm.hidden = true;
   emailForm.hidden = false;
+  $("#emailForm button[type='submit']").textContent = "Email me a sign-in link";
   emailForm.email.focus();
 });
 $("#authLink").addEventListener("click", (e) => {
   if (!user) return;
   e.preventDefault();
-  user = "";
-  try {
-    sessionStorage.removeItem(SESS);
-  } catch (err) {}
-  toast("Logged out.");
-  if (location.hash === "#home") route();
-  else location.hash = "#home";
+  firebaseReady.then((sdk) => {
+    if (sdk && firebaseAuth) sdk.signOut(firebaseAuth);
+  });
+  if (location.hash !== "#home") location.hash = "#home";
 });
 
 /* ---------- toast ---------- */
