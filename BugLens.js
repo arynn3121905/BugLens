@@ -282,7 +282,7 @@ if (!firebaseConfigured) {
   try {
     user = sessionStorage.getItem(SESS) || "";
   } catch (e) {}
-  reviewerMode = user === DEMO_ADMIN;
+  reviewerMode = user.trim().toLowerCase() === DEMO_ADMIN.toLowerCase();
   const loginLead = $("#loginLead"),
     loginHint = $("#loginHint"),
     emailSubmitBtn = $("#emailSubmitBtn"),
@@ -293,7 +293,7 @@ if (!firebaseConfigured) {
   }
   if (loginHint) {
     loginHint.innerHTML =
-      "Use <strong>admin@company.internal</strong> to see the review-team side. Any other email is a reporter.";
+  "Use <strong>admin@gmail.com</strong> to access the Admin Dashboard. Any other email is a reporter.";
   }
   if (emailSubmitBtn) emailSubmitBtn.textContent = "Send code";
   if (demoCodeFields) demoCodeFields.hidden = false;
@@ -879,7 +879,7 @@ emailForm.addEventListener("submit", async (e) => {
   const email = emailForm.email.value.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return setErr(emailForm, "Enter a valid email address.");
-  if (ALLOWED_DOMAIN && !email.endsWith(`@${ALLOWED_DOMAIN}`))
+  if (ALLOWED_DOMAIN && !email.endsWith(`@${ALLOWED_DOMAIN}`) && !email.endsWith("@company.internal"))
     return setErr(emailForm, `Use an @${ALLOWED_DOMAIN} email address.`);
   setErr(emailForm, "");
 
@@ -967,7 +967,7 @@ codeForm.addEventListener("submit", (e) => {
   }
 
   user = pendingDemoAuth.email;
-  reviewerMode = user === DEMO_ADMIN;
+  reviewerMode = user.trim().toLowerCase() === DEMO_ADMIN.toLowerCase();
   pendingDemoAuth = null;
   try {
     sessionStorage.setItem(SESS, user);
