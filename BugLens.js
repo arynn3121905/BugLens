@@ -11,7 +11,7 @@ const STATUSES = [
   "Rejected",
 ];
 const DONE = ["Resolved", "Rejected"];
-const ALLOWED_DOMAIN = ""; // e.g. "company.com" to accept only work emails
+const ALLOWED_DOMAIN = "gmail.com"; // e.g. "company.com" to accept only work emails
 const KEY = "buglens:reports:v4",
   SESS = "buglens:user",
   DEMO_ADMIN = "admin@company.internal";
