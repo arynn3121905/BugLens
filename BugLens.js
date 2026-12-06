@@ -14,7 +14,7 @@ const DONE = ["Resolved", "Rejected"];
 const ALLOWED_DOMAIN = "gmail.com"; // e.g. "company.com" to accept only work emails
 const KEY = "buglens:reports:v4",
   SESS = "buglens:user",
-  DEMO_ADMIN = "admin@gmail.com";
+  DEMO_ADMIN = "admin@company.internal";
   
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -293,7 +293,7 @@ if (!firebaseConfigured) {
   }
   if (loginHint) {
     loginHint.innerHTML =
-  "Use <strong>admin@gmail.com</strong> to access the Admin Dashboard. Any other email is a reporter.";
+  "Use <strong>username@gmail.com</strong> to access the Admin Dashboard. Any other email is a reporter.";
   }
   if (emailSubmitBtn) emailSubmitBtn.textContent = "Send code";
   if (demoCodeFields) demoCodeFields.hidden = false;
