@@ -14,7 +14,7 @@ const DONE = ["Resolved", "Rejected"];
 const ALLOWED_DOMAIN = "gmail.com"; // e.g. "company.com" to accept only work emails
 const KEY = "buglens:reports:v4",
   SESS = "buglens:user",
-  DEMO_ADMIN = "admin@company.internal";
+  DEMO_ADMIN = "admin@gmail.com";
   
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
