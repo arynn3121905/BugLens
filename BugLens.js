@@ -15,6 +15,7 @@ const ALLOWED_DOMAIN = "gmail.com"; // e.g. "company.com" to accept only work em
 const KEY = "buglens:reports:v4",
   SESS = "buglens:user",
   DEMO_ADMIN = "admin@company.internal";
+  
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) =>
